@@ -1,9 +1,24 @@
 import { Patient, IPatient } from "./patientModel";
-import { redisClient } from "../redisClient";   // ✅ use redisClient
+import { redisClient } from "../redisClient"; // ✅ use redisClient
 import { publishUpdate } from "../webSocket/wsServer";
+//rabbit mq
+import { getChannel } from "../rabbitmqClient";
 
 // Redis key helper
 const REDIS_PATIENT_PREFIX = "patient:";
+
+// helper --> publish to rabbitMQ queue
+async function publishToQueue(event: string, payload: any) {
+  const channel = getChannel();
+  if (!channel) {
+    console.log("Rabbit mq channel not ready now. skipping publish");
+    return;
+  }
+
+  await channel.assertQueue("Patient_events");
+  channel.sendToQueue("Patient_events", Buffer.from(JSON.stringify({ event, payload })));
+}
+// end rabbitMQ
 
 export async function createPatient(data: Partial<IPatient>): Promise<IPatient> {
   // mongo db main store
@@ -15,6 +30,10 @@ export async function createPatient(data: Partial<IPatient>): Promise<IPatient> 
 
   // notify via WebSocket/Redis
   await publishUpdate({ event: "patient_created", patient: saved });
+
+  // rabbit MQ
+  await publishUpdate({ event: "Patient_created", patient: saved });
+  await publishToQueue("patient_crated", saved);
 
   return saved;
 }
@@ -68,6 +87,10 @@ export async function updatePatient(id: string, data: Partial<IPatient>): Promis
   // Notify via WebSocket/Redis
   await publishUpdate({ event: "patient_updated", patient: updatedPatient });
 
+  //rabbitMQ
+  await publishUpdate({ event: "patient_upload", patient: updatePatient });
+  await publishToQueue("patient_updated", updatePatient);
+
   return updatedPatient;
 }
 
@@ -87,6 +110,10 @@ export async function deletePatient(id: string): Promise<IPatient | null> {
 
   // Notify via WebSocket/Redis
   await publishUpdate({ event: "patient_deleted", patient: deletedPatient });
+
+  // RabbitMQ
+  await publishUpdate({ event: "patient_deleted", patients: deletedPatient });
+  await publishToQueue("patient_deleted", deletedPatient);
 
   return deletedPatient;
 }

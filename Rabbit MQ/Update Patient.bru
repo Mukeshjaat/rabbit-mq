@@ -1,0 +1,15 @@
+meta {
+  name: Update Patient
+  type: http
+  seq: 2
+}
+
+put {
+  url: http://localhost:3000/patients/updatePatient
+  body: none
+  auth: inherit
+}
+
+settings {
+  encodeUrl: true
+}

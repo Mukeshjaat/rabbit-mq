@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Rabbit MQ ",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}
