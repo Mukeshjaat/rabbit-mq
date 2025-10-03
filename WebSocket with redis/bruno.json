@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "WebSocket with redis",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

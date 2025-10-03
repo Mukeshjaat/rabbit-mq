@@ -1,35 +1,34 @@
 import { Patient, IPatient } from "./patientModel";
-import { client } from "../redisClient";
+import { redisClient } from "../redisClient";   // ✅ use redisClient
+import { publishUpdate } from "../webSocket/wsServer";
 
 // Redis key helper
-const REDIS_PATIENT_PREFIX = "patient:"; 
+const REDIS_PATIENT_PREFIX = "patient:";
 
 export async function createPatient(data: Partial<IPatient>): Promise<IPatient> {
-
-  // mongo db  main store 
+  // mongo db main store
   const patient = new Patient(data);
   const saved = await patient.save();
 
-  // redis main store -->  Cache in Redis (stringify since Redis stores strings)
-  await client.set(`${REDIS_PATIENT_PREFIX}${saved._id}`, JSON.stringify(saved));
+  // redis main store --> Cache in Redis
+  await redisClient.set(`${REDIS_PATIENT_PREFIX}${saved._id}`, JSON.stringify(saved));
+
+  // notify via WebSocket/Redis
+  await publishUpdate({ event: "patient_created", patient: saved });
 
   return saved;
 }
 
 export async function getPatientById(id: string): Promise<IPatient | null> {
-  // 1. Try Redis
-  const cached = await client.get(`${REDIS_PATIENT_PREFIX}${id}`);
+  const cached = await redisClient.get(`${REDIS_PATIENT_PREFIX}${id}`);
   if (cached) {
     console.log("Served from Redis");
     return JSON.parse(cached);
   }
 
-  // 2. Fallback MongoDB
   const patient = await Patient.findById(id);
-
   if (patient) {
-    // Store in Redis for next time
-    await client.set(`${REDIS_PATIENT_PREFIX}${id}`, JSON.stringify(patient));
+    await redisClient.set(`${REDIS_PATIENT_PREFIX}${id}`, JSON.stringify(patient));
   }
 
   return patient;
@@ -38,19 +37,56 @@ export async function getPatientById(id: string): Promise<IPatient | null> {
 export async function getAllPatients(): Promise<IPatient[]> {
   const REDIS_ALL_KEY = `${REDIS_PATIENT_PREFIX}all`;
 
-  // 1. Try Redis
-  const cached = await client.get(REDIS_ALL_KEY);
+  const cached = await redisClient.get(REDIS_ALL_KEY);
   if (cached) {
     console.log("Served all patients from Redis");
     return JSON.parse(cached);
   }
 
-  // 2. Fallback MongoDB
   const patients = await Patient.find();
-
   if (patients.length > 0) {
-    await client.set(REDIS_ALL_KEY, JSON.stringify(patients));
+    await redisClient.set(REDIS_ALL_KEY, JSON.stringify(patients));
   }
 
   return patients;
+}
+
+export async function updatePatient(id: string, data: Partial<IPatient>): Promise<IPatient | null> {
+  // Update patient in MongoDB
+  const updatedPatient = await Patient.findByIdAndUpdate(id, data, { new: true });
+  if (!updatedPatient) {
+    return null;
+  }
+
+  // Update cache in Redis
+  await redisClient.set(`${REDIS_PATIENT_PREFIX}${id}`, JSON.stringify(updatedPatient));
+
+  // Optionally update the all patients cache
+  const patients = await Patient.find();
+  await redisClient.set(`${REDIS_PATIENT_PREFIX}all`, JSON.stringify(patients));
+
+  // Notify via WebSocket/Redis
+  await publishUpdate({ event: "patient_updated", patient: updatedPatient });
+
+  return updatedPatient;
+}
+
+export async function deletePatient(id: string): Promise<IPatient | null> {
+  // Delete patient from MongoDB
+  const deletedPatient = await Patient.findByIdAndDelete(id);
+  if (!deletedPatient) {
+    return null;
+  }
+
+  // Remove patient from Redis cache
+  await redisClient.del(`${REDIS_PATIENT_PREFIX}${id}`);
+
+  // Optionally update the all patients cache
+  const patients = await Patient.find();
+  await redisClient.set(`${REDIS_PATIENT_PREFIX}all`, JSON.stringify(patients));
+
+  // Notify via WebSocket/Redis
+  await publishUpdate({ event: "patient_deleted", patient: deletedPatient });
+
+  return deletedPatient;
 }
